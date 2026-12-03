@@ -177,11 +177,15 @@ def main(argv=None):
             time.sleep(0.3)
             drv.connect("127.0.0.1", "sim", a.modbus_port, a.cmd_port, a.status_port, a.model)
         pin = ""
+        accounts = []
         if a.lan:
             cfg = bridge_settings(a.pin)
             pin, Handler.token = cfg["pin"], cfg["token"]
+            accounts = (settings.load().get("bridge") or {}).get("accounts", [])
         try:
-            httpd = serve("0.0.0.0" if a.lan else "127.0.0.1", a.ui_port, drv, pin, require_pin=a.require_pin)
+            httpd = serve("0.0.0.0" if a.lan else "127.0.0.1", a.ui_port, drv, pin,
+                          require_pin=a.require_pin, accounts=accounts,
+                          access_log_path=settings.config_dir() + "/access.log")
         except OSError as e:
             raise SystemExit(f"[ui] port {a.ui_port} is busy ({e}). Is the app already open? "
                              f"Use the open window, or start with --ui-port 8766")

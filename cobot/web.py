@@ -62,20 +62,50 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     share = None                        # set by cli: share("status"|"on"|"off") -> dict
+    accounts = []                       # [{"user","salt","iters","hash"}] username+password logins
+    sessions = {}                       # cobot_token -> {"user","where","t"}
+    access_log = []                     # recent sign-in events (capped, newest last)
+    access_log_path = None              # also appended here as JSON lines
 
     def _local(self):
         return self.client_address[0] in ("127.0.0.1", "::1")
 
     def _authed(self):
-        if not self.pin:
+        if not self.pin and not self.accounts:
             return True
         if self._local() and not self.require_pin:
             return True  # the PC itself; skipped when behind a proxy/funnel (--require-pin)
         for part in (self.headers.get("Cookie") or "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "cobot_token" and hmac.compare_digest(v, self.token):
+            if k == "cobot_token" and (v in self.sessions or
+                                       (self.pin and hmac.compare_digest(v, self.token))):
                 return True
         return False
+
+    def _where(self):
+        return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+
+    def _verify(self, user, password):
+        import hashlib
+        for a in self.accounts:
+            if a.get("user") == user:
+                h = hashlib.pbkdf2_hmac("sha256", password.encode(),
+                                        bytes.fromhex(a["salt"]), a.get("iters", 200000)).hex()
+                if hmac.compare_digest(h, a["hash"]):
+                    return user
+        return None
+
+    def _log_access(self, user, result):
+        e = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "where": self._where(),
+             "device": (self.headers.get("User-Agent") or "")[:200], "user": user, "result": result}
+        self.access_log.append(e)
+        del self.access_log[:-1000]
+        if self.access_log_path:
+            try:
+                with open(self.access_log_path, "a") as f:
+                    f.write(to_json(e) + "\n")
+            except OSError:
+                pass
 
     def _static(self, path):
         # /display = the same page in watch-only mode (app.js reads the path)
@@ -119,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._send(404, "not found", "text/plain")
         if path == "/api/auth":
-            return self._json({"need_pin": bool(self.pin), "ok": self._authed()})
+            return self._json({"need_pin": bool(self.pin or self.accounts), "need_user": bool(self.accounts), "ok": self._authed()})
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
         self.path = path
@@ -130,6 +160,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(d.status())
         if self.path == "/api/models":
             return self._json(dict(profiles=K.PROFILES, limits=K.JOINT_LIMITS, home=K.HOME))
+        if self.path.split("?")[0] == "/api/access-log":
+            log = list(reversed(self.access_log))
+            if "view=html" in self.path:
+                import html as _h
+                rows = "".join("<tr>" + "".join(
+                    f"<td>{_h.escape(str(e.get(k, '')))}</td>"
+                    for k in ("time", "user", "result", "where", "device")) + "</tr>" for e in log)
+                page = ("<!doctype html><meta charset=utf-8><title>Access log</title>"
+                        "<style>body{font:14px system-ui;background:#1d1e20;color:#ddd;padding:16px}"
+                        "table{border-collapse:collapse;width:100%}td,th{border:1px solid #333;"
+                        "padding:4px 8px;text-align:left;font-size:13px}th{background:#2a2c30}</style>"
+                        "<h3>Sign-in log</h3><table><tr><th>Time</th><th>User</th><th>Result</th>"
+                        f"<th>From</th><th>Device</th></tr>{rows}</table>")
+                return self._send(200, page, "text/html; charset=utf-8")
+            return self._json(log)
         if self.path == "/api/stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -155,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "bad json"}, 400)
         p = self.path.split("?", 1)[0]
         if p == "/api/login":
-            return self._login(str(body.get("pin", "")))
+            return self._login(body)
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
         try:
@@ -211,28 +256,42 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"errorCode": "500", "errorMsg": f"{type(e).__name__}: {e}"}, 200)
 
 
-    def _login(self, pin):
+    def _login(self, body):
         ip = self.client_address[0]
         n, last = self.failures.get(ip, (0, 0))
         if n >= 5 and time.time() - last < 60:
             return self._json({"ok": False, "error": "Too many tries - wait a minute"}, 429)
-        if self.pin and hmac.compare_digest(pin, self.pin):
+        user = None
+        if self.accounts:
+            user = self._verify(str(body.get("user", "")),
+                                str(body.get("password", body.get("pin", ""))))
+        elif self.pin and hmac.compare_digest(str(body.get("pin", "")), self.pin):
+            user = "pin"
+        if user:
             self.failures.pop(ip, None)
+            token = secrets.token_hex(16)
+            self.sessions[token] = {"user": user, "where": self._where(), "t": time.time()}
+            self._log_access(user, "signed in")
             data = b'{"ok": true}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Set-Cookie", f"cobot_token={self.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")
+            self.send_header("Set-Cookie", f"cobot_token={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")
             self.end_headers()
             return self.wfile.write(data)
         self.failures[ip] = (n + 1, time.time())
-        return self._json({"ok": False, "error": "Wrong PIN"}, 403)
+        self._log_access(str(body.get("user", "")) or "-", "failed")
+        return self._json({"ok": False, "error": "Wrong username or password"
+                           if self.accounts else "Wrong PIN"}, 403)
 
 
-def serve(host="127.0.0.1", port=8765, driver=None, pin="", require_pin=False):
+def serve(host="127.0.0.1", port=8765, driver=None, pin="", require_pin=False,
+          accounts=None, access_log_path=None):
     Handler.driver = driver or CobotDriver()
     Handler.pin = pin
     Handler.require_pin = require_pin
+    Handler.accounts = accounts or []
+    Handler.access_log_path = access_log_path
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     return httpd

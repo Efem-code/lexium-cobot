@@ -73,13 +73,19 @@ function note(text) {
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500); }
 
 // ------------------------------------------------------------ PIN (bridge only)
-function showPin() { $("pin").classList.add("show"); setTimeout(() => $("pinIn").focus(), 50); }
+let needUser = false;
+function showPin() {
+  $("pin").classList.add("show");
+  if (needUser) { $("userIn").style.display = "block"; $("pinIn").placeholder = "password"; $("pinIn").inputMode = "text"; $("pinHint").textContent = "Sign in"; }
+  setTimeout(() => (needUser ? $("userIn") : $("pinIn")).focus(), 50);
+}
 $("pinGo").onclick = async () => {
-  const r = await fetch("api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pin: $("pinIn").value})}).then(r => r.json()).catch(() => ({}));
+  const body = needUser ? {user: $("userIn").value, password: $("pinIn").value} : {pin: $("pinIn").value};
+  const r = await fetch("api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).then(r => r.json()).catch(() => ({}));
   if (r.ok) { $("pin").classList.remove("show"); location.reload(); }
-  else $("pinErr").textContent = r.error || "Wrong PIN";
+  else $("pinErr").textContent = r.error || (needUser ? "Wrong username or password" : "Wrong PIN");
 };
-$("pinIn").addEventListener("keydown", e => { if (e.key === "Enter") $("pinGo").onclick(); });
+for (const _id of ["pinIn", "userIn"]) $(_id).addEventListener("keydown", e => { if (e.key === "Enter") $("pinGo").onclick(); });
 
 // ------------------------------------------------------------ tabs (phones)
 $("tabs").addEventListener("click", e => {
@@ -1244,6 +1250,7 @@ for (const [k, id] of Object.entries(FEAT_IDS)) $(id).onchange = e => {
 (async () => {
   if (!DEMO) {
     const a = await fetch("api/auth").then(r => r.json()).catch(() => ({}));
+    needUser = !!a.need_user;
     if (a.need_pin && !a.ok) { showPin(); return; }
   }
   const m = await api("/api/models"); profiles = m.profiles; limits = m.limits; HOME = m.home;
