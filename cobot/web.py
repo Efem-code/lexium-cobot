@@ -66,6 +66,7 @@ class Handler(BaseHTTPRequestHandler):
     sessions = {}                       # cobot_token -> {"user","where","t"}
     access_log = []                     # recent sign-in events (capped, newest last)
     access_log_path = None              # also appended here as JSON lines
+    save_accounts = None                # cli sets this to persist accounts to the settings file
 
     def _local(self):
         return self.client_address[0] in ("127.0.0.1", "::1")
@@ -85,19 +86,44 @@ class Handler(BaseHTTPRequestHandler):
     def _where(self):
         return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
 
-    def _verify(self, user, password):
+    @staticmethod
+    def _mk_account(email, name="", admin=False):
+        import hashlib
+        pw = secrets.token_urlsafe(10)
+        salt = os.urandom(16).hex()
+        h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200000).hex()
+        return {"user": email, "name": name, "salt": salt, "iters": 200000,
+                "hash": h, "admin": bool(admin)}, pw
+
+    def _account(self, user, password):
         import hashlib
         for a in self.accounts:
             if a.get("user") == user:
                 h = hashlib.pbkdf2_hmac("sha256", password.encode(),
                                         bytes.fromhex(a["salt"]), a.get("iters", 200000)).hex()
                 if hmac.compare_digest(h, a["hash"]):
-                    return user
+                    return a
         return None
 
-    def _log_access(self, user, result):
+    def _current(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "cobot_token":
+                return self.sessions.get(v)
+        return None
+
+    def _is_admin(self):
+        c = self._current()
+        return bool(c and c.get("admin"))
+
+    def _persist(self):
+        if self.save_accounts:
+            self.save_accounts(self.accounts)
+
+    def _log_access(self, user, result, name=""):
         e = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "where": self._where(),
-             "device": (self.headers.get("User-Agent") or "")[:200], "user": user, "result": result}
+             "device": (self.headers.get("User-Agent") or "")[:200],
+             "user": user, "name": name, "result": result}
         self.access_log.append(e)
         del self.access_log[:-1000]
         if self.access_log_path:
@@ -109,7 +135,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         # /display = the same page in watch-only mode (app.js reads the path)
-        rel = "index.html" if path in ("", "/", "/display") else path.lstrip("/")
+        rel = ("index.html" if path in ("", "/", "/display")
+               else "admin.html" if path == "/admin" else path.lstrip("/"))
         full = os.path.normpath(os.path.join(STATIC, rel))
         if not full.startswith(os.path.normpath(STATIC) + os.sep) or not os.path.isfile(full):
             return False
@@ -153,6 +180,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
         self.path = path
+        if self.path == "/api/admin/data":
+            if not self._is_admin():
+                return self._json({"error": "admin only"}, 403)
+            users = [{"user": a.get("user"), "name": a.get("name", ""), "admin": bool(a.get("admin"))}
+                     for a in self.accounts]
+            return self._json({"users": users, "log": list(reversed(self.access_log)),
+                               "me": (self._current() or {}).get("user")})
         if self.path == "/api/share":
             return self._json(dict(self.share("status") if self.share else {"on": False, "available": False},
                                    local=self._local()))
@@ -166,12 +200,12 @@ class Handler(BaseHTTPRequestHandler):
                 import html as _h
                 rows = "".join("<tr>" + "".join(
                     f"<td>{_h.escape(str(e.get(k, '')))}</td>"
-                    for k in ("time", "user", "result", "where", "device")) + "</tr>" for e in log)
+                    for k in ("time", "user", "name", "result", "where", "device")) + "</tr>" for e in log)
                 page = ("<!doctype html><meta charset=utf-8><title>Access log</title>"
                         "<style>body{font:14px system-ui;background:#1d1e20;color:#ddd;padding:16px}"
                         "table{border-collapse:collapse;width:100%}td,th{border:1px solid #333;"
                         "padding:4px 8px;text-align:left;font-size:13px}th{background:#2a2c30}</style>"
-                        "<h3>Sign-in log</h3><table><tr><th>Time</th><th>User</th><th>Result</th>"
+                        "<h3>Sign-in log</h3><table><tr><th>Time</th><th>User</th><th>Name</th><th>Result</th>"
                         f"<th>From</th><th>Device</th></tr>{rows}</table>")
                 return self._send(200, page, "text/html; charset=utf-8")
             return self._json(log)
@@ -203,6 +237,44 @@ class Handler(BaseHTTPRequestHandler):
             return self._login(body)
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
+        if p.startswith("/api/admin/"):
+            if not self._is_admin():
+                return self._json({"error": "admin only"}, 403)
+            me = (self._current() or {}).get("user", "")
+            email = str(body.get("email", "")).strip().lower()
+            if p == "/api/admin/add":
+                if not email or "@" not in email:
+                    return self._json({"error": "enter a valid email"}, 400)
+                if any(a.get("user") == email for a in self.accounts):
+                    return self._json({"error": "that email already exists"}, 400)
+                acct, pw = self._mk_account(email, str(body.get("name", "")), bool(body.get("admin")))
+                self.accounts.append(acct); self._persist()
+                self._log_access(me, "added " + email)
+                return self._json({"ok": True, "user": email, "password": pw})
+            if p == "/api/admin/reset":
+                for a in self.accounts:
+                    if a.get("user") == email:
+                        new, pw = self._mk_account(email, a.get("name", ""), a.get("admin"))
+                        a.update(new); self._persist()
+                        self._log_access(me, "reset " + email)
+                        return self._json({"ok": True, "user": email, "password": pw})
+                return self._json({"error": "no such user"}, 404)
+            if p == "/api/admin/remove":
+                if email == me:
+                    return self._json({"error": "you cannot remove yourself"}, 400)
+                self.accounts[:] = [a for a in self.accounts if a.get("user") != email]
+                for t in [t for t, se in self.sessions.items() if se.get("user") == email]:
+                    self.sessions.pop(t, None)
+                self._persist()
+                self._log_access(me, "removed " + email)
+                return self._json({"ok": True})
+            if p == "/api/admin/setadmin":
+                for a in self.accounts:
+                    if a.get("user") == email:
+                        a["admin"] = bool(body.get("admin")); self._persist()
+                        return self._json({"ok": True})
+                return self._json({"error": "no such user"}, 404)
+            return self._json({"error": "not found"}, 404)
         try:
             if p == "/api/connect":
                 if body.get("mode", "sim") == "sim":
@@ -261,17 +333,22 @@ class Handler(BaseHTTPRequestHandler):
         n, last = self.failures.get(ip, (0, 0))
         if n >= 5 and time.time() - last < 60:
             return self._json({"ok": False, "error": "Too many tries - wait a minute"}, 429)
-        user = None
+        acct = None
         if self.accounts:
-            user = self._verify(str(body.get("user", "")),
-                                str(body.get("password", body.get("pin", ""))))
+            acct = self._account(str(body.get("user", "")),
+                                 str(body.get("password", body.get("pin", ""))))
+            user = acct and acct.get("user")
         elif self.pin and hmac.compare_digest(str(body.get("pin", "")), self.pin):
             user = "pin"
+        else:
+            user = None
         if user:
             self.failures.pop(ip, None)
             token = secrets.token_hex(16)
-            self.sessions[token] = {"user": user, "where": self._where(), "t": time.time()}
-            self._log_access(user, "signed in")
+            nm = (acct or {}).get("name", "")
+            self.sessions[token] = {"user": user, "name": nm, "admin": bool((acct or {}).get("admin")),
+                                    "where": self._where(), "t": time.time()}
+            self._log_access(user, "signed in", nm)
             data = b'{"ok": true}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -286,12 +363,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(host="127.0.0.1", port=8765, driver=None, pin="", require_pin=False,
-          accounts=None, access_log_path=None):
+          accounts=None, access_log_path=None, save_accounts=None):
     Handler.driver = driver or CobotDriver()
     Handler.pin = pin
     Handler.require_pin = require_pin
     Handler.accounts = accounts or []
     Handler.access_log_path = access_log_path
+    Handler.save_accounts = staticmethod(save_accounts) if save_accounts else None
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     return httpd

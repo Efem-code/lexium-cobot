@@ -182,10 +182,13 @@ def main(argv=None):
             cfg = bridge_settings(a.pin)
             pin, Handler.token = cfg["pin"], cfg["token"]
             accounts = (settings.load().get("bridge") or {}).get("accounts", [])
+            def _save_accts(accts):
+                data = settings.load(); data.setdefault("bridge", {})["accounts"] = accts; settings.save(data)
         try:
             httpd = serve("0.0.0.0" if a.lan else "127.0.0.1", a.ui_port, drv, pin,
                           require_pin=a.require_pin, accounts=accounts,
-                          access_log_path=settings.config_dir() + "/access.log")
+                          access_log_path=settings.config_dir() + "/access.log",
+                          save_accounts=_save_accts)
         except OSError as e:
             raise SystemExit(f"[ui] port {a.ui_port} is busy ({e}). Is the app already open? "
                              f"Use the open window, or start with --ui-port 8766")

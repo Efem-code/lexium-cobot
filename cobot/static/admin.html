@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lexium Cobot - Admin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 15px system-ui, sans-serif; background: #1d1e20; color: #e6e6e6; margin: 0; padding: 20px; }
+  h1 { font-size: 20px; font-weight: 500; margin: 0 0 4px; }
+  h2 { font-size: 16px; font-weight: 500; margin: 24px 0 8px; color: #cfcfcf; }
+  .sub { color: #8a8a8a; font-size: 13px; margin-bottom: 16px; }
+  .card { background: #26272a; border: 1px solid #34363a; border-radius: 10px; padding: 16px; max-width: 920px; margin: 0 auto 16px; }
+  input, button { font: inherit; }
+  input { background: #1a1b1d; border: 1px solid #3a3c40; color: #e6e6e6; border-radius: 6px; padding: 7px 9px; }
+  input[type=checkbox] { width: 16px; height: 16px; vertical-align: middle; }
+  button { background: #e8642a; color: #fff; border: none; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button.ghost { background: #34363a; color: #ddd; }
+  button:hover { filter: brightness(1.08); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid #303236; padding: 7px 8px; text-align: left; }
+  th { color: #9a9a9a; font-weight: 500; }
+  .badge { background: #e8642a22; color: #f2a06a; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+  .pwbox { background: #10361f; border: 1px solid #1d6e3e; border-radius: 8px; padding: 12px; margin-top: 12px; font-family: ui-monospace, monospace; }
+  .err { color: #ff8a8a; font-size: 13px; min-height: 18px; margin-top: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  a { color: #f2a06a; }
+</style>
+</head>
+<body>
+<div class="card" style="text-align:center">
+  <h1>Lexium Cobot - Admin</h1>
+  <div class="sub">Manage who can sign in, and see the sign-in log.</div>
+</div>
+
+<div id="login" class="card" style="display:none;max-width:360px">
+  <h2 style="margin-top:0">Admin sign in</h2>
+  <div class="row" style="flex-direction:column;align-items:stretch">
+    <input id="lEmail" type="email" placeholder="email" autocomplete="username">
+    <input id="lPass" type="password" placeholder="password" autocomplete="current-password">
+    <button onclick="doLogin()">Sign in</button>
+  </div>
+  <div class="err" id="lErr"></div>
+</div>
+
+<div id="noadmin" class="card" style="display:none">
+  You are signed in, but this account is not an admin. <a href="/">Back to the controller</a>.
+</div>
+
+<div id="dash" style="display:none">
+  <div class="card">
+    <h2 style="margin-top:0">Add a user</h2>
+    <div class="row">
+      <input id="aEmail" type="email" placeholder="email" style="min-width:200px">
+      <input id="aName" placeholder="name (optional)" style="min-width:150px">
+      <label><input type="checkbox" id="aAdmin"> admin</label>
+      <button onclick="addUser()">Add &amp; generate password</button>
+    </div>
+    <div class="err" id="aErr"></div>
+    <div id="aPw" class="pwbox" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Users</h2>
+    <table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th></th></tr></thead>
+    <tbody id="users"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Sign-in log</h2>
+    <div class="sub">Newest first. "From" is the address the request came from (through the funnel it's the forwarded client address).</div>
+    <table><thead><tr><th>Time</th><th>User</th><th>Name</th><th>Result</th><th>From</th><th>Device</th></tr></thead>
+    <tbody id="log"></tbody></table>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let me = "";
+const esc = t => (t == null ? "" : String(t)).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body) {
+  const opt = body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return {status: r.status, data: await r.json().catch(() => ({}))};
+}
+
+async function load() {
+  const r = await api("/api/admin/data");
+  if (r.status === 401) { show("login"); return; }
+  if (r.status === 403) { show("noadmin"); return; }
+  show("dash");
+  me = r.data.me || "";
+  const u = $("users"); u.innerHTML = "";
+  for (const a of r.data.users) {
+    const tr = document.createElement("tr");
+    const self = a.user === me;
+    tr.innerHTML = `<td>${esc(a.user)}</td><td>${esc(a.name)}</td>` +
+      `<td>${a.admin ? '<span class="badge">admin</span>' : "user"}</td>` +
+      `<td class="row"><button class="ghost" onclick="reset('${esc(a.user)}')">reset password</button>` +
+      (self ? "" : `<button class="ghost" onclick="remove('${esc(a.user)}')">remove</button>`) + `</td>`;
+    u.appendChild(tr);
+  }
+  const lg = $("log"); lg.innerHTML = "";
+  for (const e of r.data.log) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = ["time","user","name","result","where","device"].map(k => `<td>${esc(e[k])}</td>`).join("");
+    lg.appendChild(tr);
+  }
+}
+
+function show(which) { for (const id of ["login","noadmin","dash"]) $(id).style.display = id === which ? "block" : "none"; }
+
+async function doLogin() {
+  const r = await api("/api/login", {user: $("lEmail").value.trim(), password: $("lPass").value});
+  if (r.data.ok) location.reload(); else $("lErr").textContent = r.data.error || "Wrong email or password";
+}
+$("lPass") && $("lPass").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+
+async function addUser() {
+  $("aErr").textContent = ""; $("aPw").style.display = "none";
+  const r = await api("/api/admin/add", {email: $("aEmail").value.trim(), name: $("aName").value.trim(), admin: $("aAdmin").checked});
+  if (!r.data.ok) { $("aErr").textContent = r.data.error || "Could not add"; return; }
+  $("aPw").style.display = "block";
+  $("aPw").innerHTML = `Added <b>${esc(r.data.user)}</b>. Password (copy it now - shown once):<br><b style="font-size:16px">${esc(r.data.password)}</b>`;
+  $("aEmail").value = ""; $("aName").value = ""; $("aAdmin").checked = false;
+  load();
+}
+async function reset(email) {
+  if (!confirm("Reset the password for " + email + "?")) return;
+  const r = await api("/api/admin/reset", {email});
+  if (r.data.ok) { $("aPw").style.display = "block"; $("aPw").innerHTML = `New password for <b>${esc(email)}</b> (shown once):<br><b style="font-size:16px">${esc(r.data.password)}</b>`; load(); }
+  else alert(r.data.error || "Failed");
+}
+async function remove(email) {
+  if (!confirm("Remove " + email + "? They won't be able to sign in.")) return;
+  const r = await api("/api/admin/remove", {email});
+  if (r.data.ok) load(); else alert(r.data.error || "Failed");
+}
+load();
+</script>
+</body>
+</html>
