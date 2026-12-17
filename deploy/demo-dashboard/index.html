@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Guillevin demo room</title>
+<style>
+  :root{
+    --orange:#fe6711; --orange-dark:#cb4a01; --orange-tint:#fff1e8;
+    --ink:#1b1b1b; --muted:#6c6a66; --line:#e6e4df;
+    --card:#ffffff; --page:#f6f5f2; --bar:#1c1c1c; --bar-sub:#9a9894;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:var(--page); color:var(--ink); -webkit-font-smoothing:antialiased; min-height:100vh;
+  }
+  .bar{background:var(--bar); border-bottom:3px solid var(--orange)}
+  .bar-in{max-width:1080px; margin:0 auto; padding:18px 24px; display:flex; align-items:center; gap:16px}
+  .bar img{height:30px; width:auto; display:block}
+  .bar .sub{margin-left:auto; text-align:right; line-height:1.3}
+  .bar .sub .t{font-size:14px; font-weight:600; color:#fff}
+  .bar .sub .d{font-size:12.5px; color:var(--bar-sub)}
+  .wrap{max-width:1080px; margin:0 auto; padding:36px 24px 64px}
+  h1{font-size:20px; font-weight:600; margin:0 0 4px}
+  .lead{font-size:14px; color:var(--muted); margin:0 0 28px}
+  .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px}
+  .tile{
+    position:relative; display:block; text-decoration:none; color:inherit;
+    background:var(--card); border:1px solid var(--line); border-radius:14px;
+    padding:22px 22px 20px; transition:border-color .12s, transform .12s, box-shadow .12s;
+  }
+  .tile:hover{border-color:var(--orange); transform:translateY(-2px); box-shadow:0 6px 18px rgba(254,103,17,.10)}
+  .tile:focus-visible{outline:3px solid var(--orange-tint); outline-offset:2px}
+  .chip{width:46px; height:46px; border-radius:12px; background:var(--orange-tint); display:flex; align-items:center; justify-content:center; margin-bottom:16px}
+  .chip svg{width:26px; height:26px; stroke:var(--orange-dark); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+  .name{font-size:17px; font-weight:600; margin:0 0 3px; display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .desc{font-size:13.5px; color:var(--muted); margin:0}
+  .go{position:absolute; top:22px; right:20px; color:var(--line); transition:color .12s}
+  .go svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .tile:hover .go{color:var(--orange)}
+  .badge{font-size:11px; font-weight:600; color:var(--muted); background:var(--page); border:1px solid var(--line); padding:2px 8px; border-radius:20px}
+  .lan .chip{background:#eef0f2}
+  .lan .chip svg{stroke:#5f6b76}
+  footer{margin-top:40px; padding-top:18px; border-top:1px solid var(--line); font-size:12.5px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px}
+  @media (prefers-color-scheme:dark){
+    :root{--ink:#f2f0ec; --muted:#9a978f; --line:#2e2e2b; --card:#1c1c1a; --page:#141412; --orange-tint:#2a1710}
+    .lan .chip{background:#24262a}
+    .badge{background:#141412}
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="bar-in">
+    <img src="guillevin-logo.svg" alt="Guillevin" />
+    <div class="sub">
+      <div class="t">Demo room</div>
+      <div class="d">Vancouver lab</div>
+    </div>
+  </div>
+</div>
+<div class="wrap">
+  <h1>Welcome to the demo room</h1>
+  <p class="lead">Pick a station below to open it. Use your browser's back button to return here.</p>
+
+  <div class="grid">
+
+    <a class="tile" href="https://ubuntuserver.taild0a543.ts.net:10000/">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 2h6"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg></div>
+      <p class="name">Cobot control</p>
+      <p class="desc">Lexium arm &middot; PIN protected</p>
+    </a>
+
+    <a class="tile" href="https://ubuntuserver.taild0a543.ts.net/">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><path d="M4 5v14M8 5v14M11 5v14M14 5v14M18 5v14M20 5v14"/></svg></div>
+      <p class="name">Warehouse scanning</p>
+      <p class="desc">Scan and track stock</p>
+    </a>
+
+    <a class="tile" href="https://ubuntuserver.taild0a543.ts.net/inout">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 20c0-2.4 1.3-4.3 3-5"/></svg></div>
+      <p class="name">In / out board</p>
+      <p class="desc">Who's in the building</p>
+    </a>
+
+    <a class="tile" href="https://ubuntuserver.taild0a543.ts.net:8443/">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h7"/><circle cx="16.5" cy="10" r="1.5"/></svg></div>
+      <p class="name">Battlecard</p>
+      <p class="desc">Sign-in and cards</p>
+    </a>
+
+    <a class="tile lan" href="http://192.168.10.210:8795/">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M12 12H6v4M12 12h6v4"/></svg></div>
+      <p class="name">Switch map <span class="badge">LAN only</span></p>
+      <p class="desc">Catalyst port map</p>
+    </a>
+
+    <a class="tile lan" href="http://192.168.10.210:8091/">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+      <p class="name">TV relay <span class="badge">LAN only</span></p>
+      <p class="desc">Demo screen feeds</p>
+    </a>
+
+    <a class="tile" href="/cameras">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h3L15 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3"/></svg></div>
+      <p class="name">Cameras <span class="badge">live</span></p>
+      <p class="desc">8-channel OctaVue NVR</p>
+    </a>
+
+    <a class="tile" href="/devices">
+      <span class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <div class="chip"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></div>
+      <p class="name">Devices</p>
+      <p class="desc">Live status of demo kit</p>
+    </a>
+
+  </div>
+
+  <footer>
+    <span>Guillevin demo room &middot; hosted on pve-demo</span>
+    <span id="clock"></span>
+  </footer>
+</div>
+<script>
+  function tick(){var d=new Date();document.getElementById('clock').textContent=d.toLocaleString('en-CA',{weekday:'short',hour:'2-digit',minute:'2-digit'});}
+  tick();setInterval(tick,30000);
+</script>
+</body>
+</html>

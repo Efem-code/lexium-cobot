@@ -1,0 +1,18 @@
+{
+  "updated": "2026-12-16",
+  "networks": { "vlan10": "192.168.10.0/24", "vlan20": "192.168.20.0/24", "internet": "192.168.30.0/24" },
+  "devices": [
+    { "name": "Catalyst switch", "type": "switch", "ip": "192.168.10.2", "port": 443, "url": "https://192.168.10.2/", "note": "Cisco · VLAN 10 + 20" },
+    { "name": "M580 PLC", "type": "plc", "ip": "192.168.10.10", "port": 502, "url": "http://192.168.10.10/", "note": "Schneider Modicon M580 CPU" },
+    { "name": "CRA module", "type": "io", "ip": "192.168.10.11", "port": 502, "note": "Modicon X80 remote I/O (CRA)" },
+    { "name": "M580 NOC card", "type": "network", "ip": "192.168.10.20", "port": 502, "note": "Schneider network option card" },
+    { "name": "Phoenix Contact unit", "type": "io", "ip": "192.168.10.50", "port": 80, "note": "Phoenix Contact" },
+    { "name": "Lexium cobot", "type": "robot", "ip": "192.168.10.94", "port": 22, "note": "cobot controller" },
+    { "name": "Demo TV", "type": "tv", "ip": "192.168.10.201", "note": "Hikvision display" },
+    { "name": "Demo host (ubuntuserver)", "type": "server", "ip": "192.168.10.210", "port": 22, "note": "Dell · current host" },
+    { "name": "Schneider PLC", "type": "plc", "ip": "192.168.20.10", "port": 80, "url": "http://192.168.20.10/", "note": "FactoryCast · VLAN 20" },
+    { "name": "Schneider VFD", "type": "drive", "ip": "192.168.20.30", "port": 80, "url": "http://192.168.20.30/", "note": "Altivar drive" },
+    { "name": "SICK TiM scanner", "type": "scanner", "ip": "192.168.20.136", "port": 80, "url": "http://192.168.20.136/", "note": "SICK AG · TiM" },
+    { "name": "OV Connect camera", "type": "camera", "ip": "192.168.30.197", "port": 554, "url": "https://192.168.30.197/", "note": "Overview · RTSP · internet net" }
+  ]
+}
