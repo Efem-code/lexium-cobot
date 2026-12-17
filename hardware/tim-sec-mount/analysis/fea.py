@@ -81,6 +81,12 @@ def mesh_stl(stl, h):
     # orient tets positively
     v = np.einsum("ij,ij->i", np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]), p[t[:, 3]] - p[t[:, 0]])
     t[v < 0] = t[v < 0][:, [0, 2, 1, 3]]
+    # drop slivers: tets with almost no volume for their size make the stiffness matrix indefinite
+    e = np.linalg.norm(p[t[:, [1, 2, 3, 2, 3, 3]]] - p[t[:, [0, 0, 0, 1, 1, 2]]], axis=2).max(axis=1)
+    good = np.abs(v) / 6 > 1e-4 * e**3
+    if (~good).any():
+        print(f"  dropped {(~good).sum()} sliver tets of {len(t)}")
+    t = t[good]
     used = np.unique(t)
     remap = -np.ones(len(p), dtype=np.int64); remap[used] = np.arange(len(used))
     return MeshTet(p[used].T.copy(), remap[t].T.copy())
