@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cameras · Guillevin demo room</title>
+<style>
+  :root{
+    --orange:#fe6711; --orange-dark:#cb4a01; --orange-tint:#fff1e8;
+    --ink:#1b1b1b; --muted:#6c6a66; --line:#e6e4df;
+    --card:#ffffff; --page:#f6f5f2; --bar:#1c1c1c; --bar-sub:#9a9894;
+    --on:#1aa251; --off:#b7b5b0;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--page);color:var(--ink);-webkit-font-smoothing:antialiased;min-height:100vh}
+  .bar{background:var(--bar);border-bottom:3px solid var(--orange)}
+  .bar-in{max-width:1180px;margin:0 auto;padding:18px 24px;display:flex;align-items:center;gap:16px}
+  .bar img.logo{height:28px;width:auto;display:block}
+  .bar .back{margin-left:auto;color:var(--bar-sub);text-decoration:none;font-size:13px;display:flex;align-items:center;gap:6px}
+  .bar .back:hover{color:#fff}
+  .bar .back svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .wrap{max-width:1180px;margin:0 auto;padding:30px 24px 64px}
+  h1{font-size:20px;font-weight:600;margin:0 0 4px}
+  .meta{font-size:13px;color:var(--muted);margin:0 0 24px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .cam{position:relative;background:#0b0b0b;border:1px solid var(--line);border-radius:12px;overflow:hidden;aspect-ratio:16/9;cursor:pointer}
+  .cam img{width:100%;height:100%;object-fit:cover;display:block}
+  .cam .ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#6b6b6b;font-size:13px;text-align:center;padding:10px}
+  .cam .ph svg{width:30px;height:30px;stroke:#4a4a4a;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .cam .lbl{position:absolute;left:0;right:0;bottom:0;padding:20px 12px 9px;background:linear-gradient(transparent,rgba(0,0,0,.72));color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px;pointer-events:none}
+  .cam .live{width:7px;height:7px;border-radius:50%;background:var(--on);box-shadow:0 0 0 3px rgba(26,162,81,.28);flex:0 0 auto}
+  .cam.offair .live{background:var(--off);box-shadow:none}
+  .cam .exp{margin-left:auto;font-weight:500;color:#d7d5d0;opacity:.0;transition:opacity .12s}
+  .cam:hover .exp{opacity:.9}
+  .lb{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;z-index:50;padding:28px}
+  .lb.open{display:flex}
+  .lb img{max-width:100%;max-height:100%;border-radius:8px}
+  .lb .x{position:absolute;top:16px;right:22px;color:#fff;font-size:32px;line-height:1;cursor:pointer;background:none;border:none}
+  .lb .cap{position:absolute;top:22px;left:26px;color:#fff;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .lb .cap .live{width:7px;height:7px;border-radius:50%;background:var(--on);box-shadow:0 0 0 3px rgba(26,162,81,.28)}
+  @media (prefers-color-scheme:dark){
+    :root{--ink:#f2f0ec;--muted:#9a978f;--line:#2e2e2b;--card:#1c1c1a;--page:#141412}
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="bar-in">
+    <img class="logo" src="guillevin-logo.svg" alt="Guillevin" />
+    <a class="back" href="/"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg> Demo room</a>
+  </div>
+</div>
+<div class="wrap">
+  <h1>Cameras</h1>
+  <p class="meta" id="meta">Live camera feeds</p>
+  <div class="grid" id="grid"></div>
+</div>
+<div class="lb" id="lb">
+  <div class="cap" id="lbcap"></div>
+  <button class="x" id="lbx" aria-label="Close">&times;</button>
+  <img id="lbimg" alt="" />
+</div>
+<script>
+const CAMSVG='<path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h3L15 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3"/>';
+const grid=document.getElementById('grid');
+const meta=document.getElementById('meta');
+function tile(id,name){
+  const el=document.createElement('div');
+  el.className='cam offair';
+  el.innerHTML=`<div class="ph"><svg viewBox="0 0 24 24">${CAMSVG}</svg><span>Connecting…</span></div>`+
+    `<img alt="${name}" />`+
+    `<div class="lbl"><span class="live"></span>${name}<span class="exp">⤢ expand</span></div>`;
+  const img=el.querySelector('img');
+  const ph=el.querySelector('.ph');
+  let tries=0;
+  function load(){ img.src='/cam/'+encodeURIComponent(id)+'?t='+Date.now(); }
+  img.onload=()=>{ ph.style.display='none'; el.classList.remove('offair'); tries=0; };
+  img.onerror=()=>{
+    el.classList.add('offair');
+    ph.querySelector('span').textContent='No signal';
+    ph.style.display='flex';
+    tries++;
+    setTimeout(load, Math.min(20000, 5000+tries*3000));
+  };
+  load();
+  el.onclick=()=>openLb(id,name);
+  return el;
+}
+fetch('/api/cameras').then(r=>r.json()).then(cams=>{
+  if(!cams.length){ meta.textContent='No cameras configured'; return; }
+  meta.textContent=cams.length+' live feed'+(cams.length>1?'s':'');
+  cams.forEach(c=>grid.appendChild(tile(c.id,c.name)));
+}).catch(()=>{ meta.textContent='Camera list unavailable'; });
+const lb=document.getElementById('lb'), lbimg=document.getElementById('lbimg'), lbcap=document.getElementById('lbcap');
+function openLb(n){ lbcap.innerHTML='<span class="live"></span>Camera '+n+' · full resolution'; lbimg.src='/cam/'+n+'/main?t='+Date.now(); lb.classList.add('open'); }
+function closeLb(){ lb.classList.remove('open'); lbimg.src=''; }
+document.getElementById('lbx').onclick=closeLb;
+lb.onclick=e=>{ if(e.target===lb) closeLb(); };
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeLb(); });
+</script>
+</body>
+</html>
