@@ -57,9 +57,14 @@ def rtsp_url(ch, sub=True):
 # Named direct-RTSP cameras shown alongside any NVR channels. The SICK Visionary
 # at .10.34 streams open MJPEG over RTSP (no credentials).
 VISIONARY_RTSP = os.environ.get("VISIONARY_RTSP", "rtsp://192.168.10.34:554/video")
+VISIONARY2_RTSP = os.environ.get("VISIONARY2_RTSP", "rtsp://192.168.20.136:554/video")
 NAMED_CAMERAS = {}
 if VISIONARY_RTSP:
-    NAMED_CAMERAS["visionary"] = {"name": "SICK Visionary", "url": VISIONARY_RTSP}
+    NAMED_CAMERAS["visionary"] = {"name": "SICK Visionary 1", "url": VISIONARY_RTSP}
+if VISIONARY2_RTSP:
+    # .20.136: same Visionary model; allows one RTSP client, so the tile shows
+    # 'No signal' while another client holds the stream, then lights up when free.
+    NAMED_CAMERAS["visionary2"] = {"name": "SICK Visionary 2", "url": VISIONARY2_RTSP}
 
 
 def camera_list():
