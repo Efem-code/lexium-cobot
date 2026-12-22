@@ -21,7 +21,12 @@
   th, td { border-bottom: 1px solid #303236; padding: 7px 8px; text-align: left; }
   th { color: #9a9a9a; font-weight: 500; }
   .badge { background: #e8642a22; color: #f2a06a; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
-  .pwbox { background: #10361f; border: 1px solid #1d6e3e; border-radius: 8px; padding: 12px; margin-top: 12px; font-family: ui-monospace, monospace; }
+  .badge.invited { background: #8a6d1a22; color: #e0b74e; }
+  .badge.active { background: #1d6e3e22; color: #7fd99a; }
+  .pwbox { background: #10361f; border: 1px solid #1d6e3e; border-radius: 8px; padding: 12px; margin-top: 12px; }
+  .pwbox code { font-family: ui-monospace, monospace; word-break: break-all; display: block; margin-top: 6px;
+                background: #0c230f; padding: 8px; border-radius: 6px; font-size: 13px; }
+  .linkcell { font-family: ui-monospace, monospace; font-size: 12px; }
   .err { color: #ff8a8a; font-size: 13px; min-height: 18px; margin-top: 6px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   a { color: #f2a06a; }
@@ -49,12 +54,13 @@
 
 <div id="dash" style="display:none">
   <div class="card">
-    <h2 style="margin-top:0">Add a user</h2>
+    <h2 style="margin-top:0">Invite a customer</h2>
+    <div class="sub">Add them by email and send them the one-time link. They open it and set their own password - no password ever passes through you.</div>
     <div class="row">
       <input id="aEmail" type="email" placeholder="email" style="min-width:200px">
       <input id="aName" placeholder="name (optional)" style="min-width:150px">
       <label><input type="checkbox" id="aAdmin"> admin</label>
-      <button onclick="addUser()">Add &amp; generate password</button>
+      <button onclick="addUser()">Create invite link</button>
     </div>
     <div class="err" id="aErr"></div>
     <div id="aPw" class="pwbox" style="display:none"></div>
@@ -62,8 +68,15 @@
 
   <div class="card">
     <h2 style="margin-top:0">Users</h2>
-    <table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th></th></tr></thead>
+    <table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Invite link</th><th></th></tr></thead>
     <tbody id="users"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Active now</h2>
+    <div class="sub">Customers currently driving their own private simulator. Each gets an isolated sim; idle sessions are reclaimed automatically.</div>
+    <table><thead><tr><th>User</th><th>Up for</th><th>Idle</th></tr></thead>
+    <tbody id="active"></tbody></table>
   </div>
 
   <div class="card">
@@ -95,18 +108,38 @@ async function load() {
   for (const a of r.data.users) {
     const tr = document.createElement("tr");
     const self = a.user === me;
+    const link = a.invite ? location.origin + a.invite : "";
     tr.innerHTML = `<td>${esc(a.user)}</td><td>${esc(a.name)}</td>` +
       `<td>${a.admin ? '<span class="badge">admin</span>' : "user"}</td>` +
-      `<td class="row"><button class="ghost" onclick="reset('${esc(a.user)}')">reset password</button>` +
+      `<td><span class="badge ${a.status}">${a.status}</span></td>` +
+      `<td class="linkcell">` + (link
+        ? `<button class="ghost" data-link="${esc(link)}" onclick="copyInvite(this)">copy link</button>`
+        : "&mdash;") + `</td>` +
+      `<td class="row"><button class="ghost" onclick="reset('${esc(a.user)}')">${a.status === "invited" ? "new link" : "reset password"}</button>` +
       (self ? "" : `<button class="ghost" onclick="remove('${esc(a.user)}')">remove</button>`) + `</td>`;
     u.appendChild(tr);
   }
+  const ac = $("active"); ac.innerHTML = "";
+  for (const s of (r.data.active || [])) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${esc(s.user)}</td><td>${dur(s.up_s)}</td><td>${dur(s.idle_s)}</td>`;
+    ac.appendChild(tr);
+  }
+  if (!(r.data.active || []).length) ac.innerHTML = `<tr><td colspan="3" style="color:#8a8a8a">nobody connected right now</td></tr>`;
   const lg = $("log"); lg.innerHTML = "";
   for (const e of r.data.log) {
     const tr = document.createElement("tr");
     tr.innerHTML = ["time","user","name","result","where","device"].map(k => `<td>${esc(e[k])}</td>`).join("");
     lg.appendChild(tr);
   }
+}
+
+const dur = s => s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+
+async function copyInvite(btn) {
+  const link = btn.getAttribute("data-link");
+  try { await navigator.clipboard.writeText(link); btn.textContent = "copied!"; setTimeout(() => btn.textContent = "copy link", 1500); }
+  catch (e) { prompt("Copy this invite link:", link); }
 }
 
 function show(which) { for (const id of ["login","noadmin","dash"]) $(id).style.display = id === which ? "block" : "none"; }
@@ -117,19 +150,24 @@ async function doLogin() {
 }
 $("lPass") && $("lPass").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 
+function showInvite(label, path) {
+  const link = location.origin + path;
+  $("aPw").style.display = "block";
+  $("aPw").innerHTML = `${label}<br>Send them this one-time link - they open it and set their own password:<code>${esc(link)}</code>` +
+    `<button class="ghost" style="margin-top:8px" data-link="${esc(link)}" onclick="copyInvite(this)">copy link</button>`;
+}
 async function addUser() {
   $("aErr").textContent = ""; $("aPw").style.display = "none";
   const r = await api("/api/admin/add", {email: $("aEmail").value.trim(), name: $("aName").value.trim(), admin: $("aAdmin").checked});
   if (!r.data.ok) { $("aErr").textContent = r.data.error || "Could not add"; return; }
-  $("aPw").style.display = "block";
-  $("aPw").innerHTML = `Added <b>${esc(r.data.user)}</b>. Password (copy it now - shown once):<br><b style="font-size:16px">${esc(r.data.password)}</b>`;
+  showInvite(`Invited <b>${esc(r.data.user)}</b>.`, r.data.invite);
   $("aEmail").value = ""; $("aName").value = ""; $("aAdmin").checked = false;
   load();
 }
 async function reset(email) {
-  if (!confirm("Reset the password for " + email + "?")) return;
+  if (!confirm("Issue a new invite link for " + email + "? Any existing password stops working until they set a new one.")) return;
   const r = await api("/api/admin/reset", {email});
-  if (r.data.ok) { $("aPw").style.display = "block"; $("aPw").innerHTML = `New password for <b>${esc(email)}</b> (shown once):<br><b style="font-size:16px">${esc(r.data.password)}</b>`; load(); }
+  if (r.data.ok) { showInvite(`New invite link for <b>${esc(email)}</b>.`, r.data.invite); load(); }
   else alert(r.data.error || "Failed");
 }
 async function remove(email) {

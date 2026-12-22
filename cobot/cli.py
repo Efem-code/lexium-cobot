@@ -7,6 +7,8 @@
   lexium-cobot ui               controller UI only (connect to a sim or real cobot from the page)
   lexium-cobot --lan            ...and let phones/iPads on the same Wi-Fi use it (PIN protected)
   lexium-cobot --lan --pin 4821 set your own PIN (remembered in the settings file)
+  lexium-cobot ui --portal      remote customer portal: everyone signs in, each customer drives their
+                                OWN private simulator (never the real arm); manage invites at /admin
 
 Then open http://127.0.0.1:8765
 """
@@ -135,6 +137,23 @@ def start_sim(host, a):
     return MODBUS_FALLBACK_PORT
 
 
+def _seed_admin(accounts, email, save):
+    """Make sure the portal has an admin. A brand-new admin starts 'invited' (no password set):
+    print its one-time setup link so the first admin can choose their own password - no password
+    is ever generated for them or handled by anyone else."""
+    email = (email or "").strip().lower()
+    if email and not any(a.get("user") == email for a in accounts):
+        accounts.append({"user": email, "name": "Admin", "admin": True,
+                         "invite": secrets.token_urlsafe(24), "invite_exp": time.time() + 30 * 86400})
+        save(accounts)
+    for a in accounts:
+        if a.get("admin") and a.get("invite") and a.get("invite_exp", 0) >= time.time():
+            print(f"\n  [auth] Admin {a['user']} has not set a password yet.")
+            print("         One-time setup link (open it on the portal URL to choose a password):")
+            print(f"             /invite?t={a['invite']}\n")
+    return accounts
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="lexium-cobot", description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -151,6 +170,14 @@ def main(argv=None):
     ap.add_argument("--lan", action="store_true", help="serve the UI to phones/tablets on the network (PIN required)")
     ap.add_argument("--pin", help="PIN for --lan (default: random, saved in the settings file)")
     ap.add_argument("--require-pin", action="store_true", help="require the PIN even for localhost (use behind a reverse proxy / Tailscale Funnel, where all traffic appears local)")
+    ap.add_argument("--portal", action="store_true",
+                    help="remote customer portal: everyone signs in, each customer drives their OWN private "
+                         "simulator (never the real arm), and the /admin page manages invites (implies --require-pin)")
+    ap.add_argument("--admin-email", default="faraz.manji@guillevin.com",
+                    help="email seeded as the portal admin, invited on first run (--portal)")
+    ap.add_argument("--sim-cap", type=int, default=16, help="most private customer simulators at once (--portal)")
+    ap.add_argument("--idle-timeout", type=int, default=1800,
+                    help="seconds before an idle customer simulator is reclaimed (--portal)")
     ap.add_argument("--version", action="version", version=f"lexium-cobot {__version__}")
     a = ap.parse_args(argv)
 
@@ -176,28 +203,41 @@ def main(argv=None):
         if a.what == "all":
             time.sleep(0.3)
             drv.connect("127.0.0.1", "sim", a.modbus_port, a.cmd_port, a.status_port, a.model)
+        def _save_accts(accts):
+            data = settings.load(); data.setdefault("bridge", {})["accounts"] = accts; settings.save(data)
+
         pin = ""
         accounts = []
-        if a.lan:
+        sim_pool = None
+        want_net = a.lan or a.portal   # bind to the network for LAN sharing or the portal
+        if want_net:
+            accounts = (settings.load().get("bridge") or {}).get("accounts", [])
+        if a.portal:
+            a.require_pin = True        # behind the funnel every request looks local: force the login
+            accounts = _seed_admin(accounts, a.admin_email, _save_accts)
+            from .simpool import SimPool
+            sim_pool = SimPool(cap=a.sim_cap, idle_timeout=a.idle_timeout, model=a.model)
+        elif a.lan:
             cfg = bridge_settings(a.pin)
             pin, Handler.token = cfg["pin"], cfg["token"]
-            accounts = (settings.load().get("bridge") or {}).get("accounts", [])
-            def _save_accts(accts):
-                data = settings.load(); data.setdefault("bridge", {})["accounts"] = accts; settings.save(data)
         try:
-            httpd = serve("0.0.0.0" if a.lan else "127.0.0.1", a.ui_port, drv, pin,
+            httpd = serve("0.0.0.0" if want_net else "127.0.0.1", a.ui_port, drv, pin,
                           require_pin=a.require_pin, accounts=accounts,
                           access_log_path=settings.config_dir() + "/access.log",
-                          save_accounts=_save_accts)
+                          save_accounts=_save_accts, sim_pool=sim_pool)
         except OSError as e:
             raise SystemExit(f"[ui] port {a.ui_port} is busy ({e}). Is the app already open? "
                              f"Use the open window, or start with --ui-port 8766")
         url = f"http://127.0.0.1:{a.ui_port}"
         print(f"[ui] controller UI at {url}")
         Handler.share = Sharing(a.ui_port, a.lan)
-        if not a.lan and settings.load().get("share"):
+        if not a.lan and not a.portal and settings.load().get("share"):
             Handler.share("on")   # shared last time: keep phones and TVs working after a restart
-        if a.lan:
+        if a.portal:
+            print("\n  Remote customer portal: everyone signs in; each customer drives their OWN private simulator.")
+            print(f"  Admin page: {url}/admin   (admin: {a.admin_email})")
+            print("  Put this behind the Tailscale Funnel so customers reach it from outside the LAN.\n")
+        elif a.lan:
             print("\n  Phones / iPads on the same Wi-Fi: open one of these, then Share > Add to Home Screen")
             for ip in lan_addresses():
                 print(f"      http://{ip}:{a.ui_port}")

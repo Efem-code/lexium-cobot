@@ -179,6 +179,15 @@ body.display .dispbanner.show{display:block}
   .io div{padding:9px 0;font-size:12px}
   .mono{font-size:13px}
 }
+/* remote customer (logged in through the funnel): private simulator only - hide
+   everything tied to the one physical arm and the in-room SICK devices */
+body.remote #mReal,
+body.remote #tabs [data-tab=scan],
+body.remote #scanCard,
+body.remote #vtabs button[data-v=tim],
+body.remote #vtabs button[data-v=cam],
+body.remote #vtabs button[data-v=dev],
+body.remote #shareBtn{display:none!important}
 </style>
 </head>
 <body class="vw-3d">

@@ -1302,6 +1302,7 @@ for (const [k, id] of Object.entries(FEAT_IDS)) $(id).onchange = e => {
   if (!DEMO) {
     const a = await fetch("api/auth").then(r => r.json()).catch(() => ({}));
     needUser = !!a.need_user;
+    if (a.remote) document.body.classList.add("remote");  // logged-in customer: private sim, no arm
     if (a.need_pin && !a.ok) { showPin(); return; }
   }
   const m = await api("/api/models"); profiles = m.profiles; limits = m.limits; HOME = m.home;

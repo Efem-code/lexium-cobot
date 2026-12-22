@@ -36,12 +36,13 @@ from . import kinematics as K
 from .driver import CobotDriver, to_json
 from .sec import SecReader
 from .settings import config_dir
+from .simpool import CapacityError
 from .tim import TimReader
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".webmanifest": "application/manifest+json", ".png": "image/png", ".json": "application/json"}
-OPEN_PATHS = {"/api/auth", "/api/login"}  # reachable without the PIN
+OPEN_PATHS = {"/api/auth", "/api/login", "/api/invite/info", "/api/invite/set"}  # reachable without a session
 
 
 _local_sims = []
@@ -101,24 +102,48 @@ class Handler(BaseHTTPRequestHandler):
     def _where(self):
         return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
 
+    INVITE_TTL = 7 * 86400  # seconds a one-time invite link stays valid
+
     @staticmethod
-    def _mk_account(email, name="", admin=False):
+    def _invited(email, name="", admin=False, ttl=None):
+        """A new, password-less account holding a one-time invite token.
+        The customer opens /invite?t=<token> and sets their own password."""
+        return {"user": email, "name": name, "admin": bool(admin),
+                "invite": secrets.token_urlsafe(24),
+                "invite_exp": time.time() + (Handler.INVITE_TTL if ttl is None else ttl)}
+
+    @staticmethod
+    def _set_password(acct, password):
         import hashlib
-        pw = secrets.token_urlsafe(10)
         salt = os.urandom(16).hex()
-        h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200000).hex()
-        return {"user": email, "name": name, "salt": salt, "iters": 200000,
-                "hash": h, "admin": bool(admin)}, pw
+        acct["salt"] = salt
+        acct["iters"] = 200000
+        acct["hash"] = hashlib.pbkdf2_hmac("sha256", password.encode(),
+                                           bytes.fromhex(salt), 200000).hex()
+        acct.pop("invite", None)
+        acct.pop("invite_exp", None)
+
+    def _find_invite(self, tok):
+        if not tok:
+            return None
+        for a in self.accounts:
+            if a.get("invite") and hmac.compare_digest(a["invite"], tok):
+                return a if a.get("invite_exp", 0) >= time.time() else None
+        return None
 
     def _account(self, user, password):
         import hashlib
         for a in self.accounts:
-            if a.get("user") == user:
+            if a.get("user") == user and a.get("hash"):  # password-less (invited) accounts can't sign in
                 h = hashlib.pbkdf2_hmac("sha256", password.encode(),
                                         bytes.fromhex(a["salt"]), a.get("iters", 200000)).hex()
                 if hmac.compare_digest(h, a["hash"]):
                     return a
         return None
+
+    def _query(self):
+        from urllib.parse import parse_qs, urlparse
+        return {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
 
     def _current(self):
         for part in (self.headers.get("Cookie") or "").split(";"):
@@ -130,6 +155,19 @@ class Handler(BaseHTTPRequestHandler):
     def _is_admin(self):
         c = self._current()
         return bool(c and c.get("admin"))
+
+    def _driver(self):
+        """The CobotDriver this request should act on.
+
+        Any signed-in account (customer OR admin) is pinned to its OWN private
+        simulator and can never reach the shared, real-arm-capable driver.
+        Everyone else - the in-room path (localhost / LAN / shared PIN) - uses
+        the shared driver, which may be connected to the physical arm.
+        """
+        c = self._current()
+        if c is not None and self.sim_pool is not None:
+            return self.sim_pool.get(c["user"]).driver   # may raise CapacityError
+        return self.driver
 
     def _persist(self):
         if self.save_accounts:
@@ -151,7 +189,9 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         # /display = the same page in watch-only mode (app.js reads the path)
         rel = ("index.html" if path in ("", "/", "/display")
-               else "admin.html" if path == "/admin" else path.lstrip("/"))
+               else "admin.html" if path == "/admin"
+               else "invite.html" if path == "/invite"
+               else path.lstrip("/"))
         full = os.path.normpath(os.path.join(STATIC, rel))
         if not full.startswith(os.path.normpath(STATIC) + os.sep) or not os.path.isfile(full):
             return False
@@ -178,7 +218,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, to_json(obj))
 
     def do_GET(self):
-        d = self.driver
         path = self.path.split("?", 1)[0]
         if not path.startswith("/api/"):
             if path == "/display/":   # keep relative asset URLs working
@@ -191,16 +230,34 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._send(404, "not found", "text/plain")
         if path == "/api/auth":
-            return self._json({"need_pin": bool(self.pin or self.accounts), "need_user": bool(self.accounts), "ok": self._authed()})
+            return self._json({"need_pin": bool(self.pin or self.accounts),
+                               "need_user": bool(self.accounts),
+                               "remote": self._current() is not None,  # a logged-in account: private sim, no arm
+                               "ok": self._authed()})
+        if path == "/api/invite/info":   # open: the invite page reads this before sign-in
+            a = self._find_invite(self._query().get("t", ""))
+            if not a:
+                return self._json({"ok": False, "error": "This invite link is invalid or has expired. "
+                                                         "Ask your administrator for a new one."})
+            return self._json({"ok": True, "email": a["user"], "name": a.get("name", "")})
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
+        try:
+            d = self._driver()
+        except CapacityError as e:
+            return self._json({"errorCode": "503", "errorMsg": str(e)}, 200)
         self.path = path
         if self.path == "/api/admin/data":
             if not self._is_admin():
                 return self._json({"error": "admin only"}, 403)
-            users = [{"user": a.get("user"), "name": a.get("name", ""), "admin": bool(a.get("admin"))}
+            now = time.time()
+            users = [{"user": a.get("user"), "name": a.get("name", ""), "admin": bool(a.get("admin")),
+                      "status": "active" if a.get("hash") else "invited",
+                      "invite": ("/invite?t=" + a["invite"])
+                                if a.get("invite") and a.get("invite_exp", 0) >= now else None}
                      for a in self.accounts]
             return self._json({"users": users, "log": list(reversed(self.access_log)),
+                               "active": self.sim_pool.active() if self.sim_pool else [],
                                "me": (self._current() or {}).get("user")})
         if self.path == "/api/share":
             return self._json(dict(self.share("status") if self.share else {"on": False, "available": False},
@@ -238,6 +295,10 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(0.05)
             except OSError:
                 return
+        if self.path in ("/api/tim/stream", "/api/cam/status", "/api/cam/frame", "/api/cam/live") \
+                and self._current() is not None:
+            # the real SICK scanner/camera live on the in-room arm: never for remote sessions
+            return self._json({"error": "not available for remote sessions"}, 403)
         if self.path == "/api/tim/stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -283,7 +344,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):
-        d = self.driver
         n = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
@@ -292,8 +352,11 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?", 1)[0]
         if p == "/api/login":
             return self._login(body)
+        if p == "/api/invite/set":      # open: claim an invite and set a password
+            return self._invite_set(body)
         if not self._authed():
             return self._json({"error": "PIN required"}, 401)
+        acct_session = self._current()  # a logged-in account (customer or admin): sim-only, no arm
         if p.startswith("/api/admin/"):
             if not self._is_admin():
                 return self._json({"error": "admin only"}, 403)
@@ -304,17 +367,23 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "enter a valid email"}, 400)
                 if any(a.get("user") == email for a in self.accounts):
                     return self._json({"error": "that email already exists"}, 400)
-                acct, pw = self._mk_account(email, str(body.get("name", "")), bool(body.get("admin")))
+                acct = self._invited(email, str(body.get("name", "")), bool(body.get("admin")))
                 self.accounts.append(acct); self._persist()
-                self._log_access(me, "added " + email)
-                return self._json({"ok": True, "user": email, "password": pw})
-            if p == "/api/admin/reset":
+                self._log_access(me, "invited " + email)
+                return self._json({"ok": True, "user": email, "invite": "/invite?t=" + acct["invite"]})
+            if p == "/api/admin/reset":   # re-issue a one-time invite link (password reset by link)
                 for a in self.accounts:
                     if a.get("user") == email:
-                        new, pw = self._mk_account(email, a.get("name", ""), a.get("admin"))
-                        a.update(new); self._persist()
-                        self._log_access(me, "reset " + email)
-                        return self._json({"ok": True, "user": email, "password": pw})
+                        a.pop("salt", None); a.pop("hash", None); a.pop("iters", None)
+                        a["invite"] = secrets.token_urlsafe(24)
+                        a["invite_exp"] = time.time() + self.INVITE_TTL
+                        for t in [t for t, se in self.sessions.items() if se.get("user") == email]:
+                            self.sessions.pop(t, None)
+                        if self.sim_pool:
+                            self.sim_pool.drop(email)
+                        self._persist()
+                        self._log_access(me, "re-invited " + email)
+                        return self._json({"ok": True, "user": email, "invite": "/invite?t=" + a["invite"]})
                 return self._json({"error": "no such user"}, 404)
             if p == "/api/admin/remove":
                 if email == me:
@@ -322,6 +391,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.accounts[:] = [a for a in self.accounts if a.get("user") != email]
                 for t in [t for t, se in self.sessions.items() if se.get("user") == email]:
                     self.sessions.pop(t, None)
+                if self.sim_pool:
+                    self.sim_pool.drop(email)
                 self._persist()
                 self._log_access(me, "removed " + email)
                 return self._json({"ok": True})
@@ -332,8 +403,20 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"ok": True})
                 return self._json({"error": "no such user"}, 404)
             return self._json({"error": "not found"}, 404)
+        # the physical arm and the in-room network devices are never for remote sessions
+        if acct_session is not None and (p == "/api/share" or p.startswith("/api/tim/")
+                                         or p.startswith("/api/cam/")):
+            return self._json({"errorCode": "403", "errorMsg": "Not available for remote sessions"}, 200)
+        try:
+            d = self._driver()
+        except CapacityError as e:
+            return self._json({"errorCode": "503", "errorMsg": str(e)}, 200)
         try:
             if p == "/api/connect":
+                if acct_session is not None:
+                    # a customer is pinned to their own private simulator (already connected):
+                    # ignore any host/mode in the request so the real arm can never be selected
+                    return self._json(d.status())
                 if body.get("mode", "sim") == "sim":
                     _ensure_local_sim(body.get("host", "127.0.0.1"), int(body.get("modbus_port", 502)),
                                       int(body.get("cmd_port", 10001)), int(body.get("status_port", 10000)),
@@ -430,15 +513,40 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": False, "error": "Wrong username or password"
                            if self.accounts else "Wrong PIN"}, 403)
 
+    def _invite_set(self, body):
+        """Claim a one-time invite link: the customer sets their own password, then is signed in."""
+        ip = self.client_address[0]
+        a = self._find_invite(str(body.get("t", "")))
+        if not a:
+            return self._json({"ok": False, "error": "This invite link is invalid or has expired."}, 403)
+        pw = str(body.get("password", ""))
+        if len(pw) < 8:
+            return self._json({"ok": False, "error": "Choose a password of at least 8 characters."}, 400)
+        self._set_password(a, pw)
+        self._persist()
+        self.failures.pop(ip, None)
+        token = secrets.token_hex(16)
+        self.sessions[token] = {"user": a["user"], "name": a.get("name", ""),
+                                "admin": bool(a.get("admin")), "where": self._where(), "t": time.time()}
+        self._log_access(a["user"], "set password (invite)", a.get("name", ""))
+        data = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Set-Cookie", f"cobot_token={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")
+        self.end_headers()
+        return self.wfile.write(data)
+
 
 def serve(host="127.0.0.1", port=8765, driver=None, pin="", require_pin=False,
-          accounts=None, access_log_path=None, save_accounts=None):
+          accounts=None, access_log_path=None, save_accounts=None, sim_pool=None):
     Handler.driver = driver or CobotDriver()
     Handler.pin = pin
     Handler.require_pin = require_pin
     Handler.accounts = accounts or []
     Handler.access_log_path = access_log_path
     Handler.save_accounts = staticmethod(save_accounts) if save_accounts else None
+    Handler.sim_pool = sim_pool
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     return httpd
