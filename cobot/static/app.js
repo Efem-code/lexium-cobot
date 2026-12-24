@@ -72,7 +72,7 @@ const cmd = (name, extra = {}) => api("/api/cmd", Object.assign({cmdName: name},
 // ------------------------------------------------------------ features + one mover at a time
 // Features can be switched off in Setup (hidden, and they can't move the arm). Drawing, waypoint play, a script
 // and live drag each own the arm while they run: jog, Go buttons and the other features wait until it ends.
-const FEAT = {draw: true, scan: true, live: true, gripper: true, script: true, programs: true};
+const FEAT = {draw: true, scan: false, live: true, gripper: true, script: true, programs: true};
 try { Object.assign(FEAT, JSON.parse(localStorage.getItem("features") || "{}")); } catch (_) {}
 const RUN = {owner: null};
 const OWNER = {draw: "A drawing", scan: "A scan pass", play: "Waypoint play", script: "A script", live: "Live drag"};
