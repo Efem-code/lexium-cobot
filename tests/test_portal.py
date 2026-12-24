@@ -135,6 +135,8 @@ users = {u["user"]: u for u in data["users"]}
 check("admin/data lists customers with status", users["cust1@demo.com"]["status"] == "active")
 check("admin/data reports active sessions", {"cust1@demo.com", "cust2@demo.com"} <= {s["user"] for s in data["active"]},
       [s["user"] for s in data["active"]])
+check("sign-in log is admin-only", call(cust1, "GET", "/api/access-log").get("error") == "admin only")
+check("admin can read the sign-in log", isinstance(call(admin, "GET", "/api/access-log"), list))
 check("admin revokes a customer", call(admin, "POST", "/api/admin/remove", {"email": "cust2@demo.com"}).get("ok") is True)
 check("revoked customer's session is dead", call(cust2, "GET", "/api/state").get("error") == "PIN required")
 check("accounts were persisted out-of-process via save_accounts", saved["v"] is not None)

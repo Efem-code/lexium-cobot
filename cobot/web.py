@@ -267,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/models":
             return self._json(dict(profiles=K.PROFILES, limits=K.JOINT_LIMITS, home=K.HOME))
         if self.path.split("?")[0] == "/api/access-log":
+            if not self._is_admin():
+                return self._json({"error": "admin only"}, 403)
             log = list(reversed(self.access_log))
             if "view=html" in self.path:
                 import html as _h
