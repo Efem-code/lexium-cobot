@@ -3,6 +3,7 @@
 page, and a /api/devices status endpoint that TCP-probes each device."""
 import base64
 import hmac
+import ipaddress
 import json
 import os
 import select
@@ -57,14 +58,15 @@ def rtsp_url(ch, sub=True):
 # Named direct-RTSP cameras shown alongside any NVR channels. The SICK Visionary
 # at .10.34 streams open MJPEG over RTSP (no credentials).
 VISIONARY_RTSP = os.environ.get("VISIONARY_RTSP", "rtsp://192.168.10.34:554/video")
-VISIONARY2_RTSP = os.environ.get("VISIONARY2_RTSP", "rtsp://192.168.20.136:554/video")
+# .20.136 is the SICK sensingCam SEC110 (REST API confirmed); RTSP path is /live0.
+SEC110_RTSP = os.environ.get("SEC110_RTSP", "rtsp://192.168.20.136:554/live0")
 NAMED_CAMERAS = {}
 if VISIONARY_RTSP:
-    NAMED_CAMERAS["visionary"] = {"name": "SICK Visionary 1", "url": VISIONARY_RTSP}
-if VISIONARY2_RTSP:
-    # .20.136: same Visionary model; allows one RTSP client, so the tile shows
-    # 'No signal' while another client holds the stream, then lights up when free.
-    NAMED_CAMERAS["visionary2"] = {"name": "SICK Visionary 2", "url": VISIONARY2_RTSP}
+    NAMED_CAMERAS["visionary"] = {"name": "SICK Visionary", "url": VISIONARY_RTSP}
+if SEC110_RTSP:
+    # SEC110 streams only once RTSP (/live0) or its auth-free JPEG API is enabled
+    # on the camera itself; until then the tile reads 'No signal'.
+    NAMED_CAMERAS["sec110"] = {"name": "SICK SEC110", "url": SEC110_RTSP}
 
 
 def camera_list():
@@ -101,6 +103,37 @@ CTYPES = {
 # service EnvironmentFile). Unset = open. Used because the page is a public Funnel.
 DASH_USER = os.environ.get("DASH_USER", "guillevin")
 DASH_PASS = os.environ.get("DASH_PASS", "")
+
+# Client IPs that skip the password: the trusted demo LAN, so wall displays / TVs
+# (Android WebView can't show a login box and fails a 401) still load. The public
+# funnel and tailnet arrive as 127.0.0.1 / 100.x and are NOT exempt -> stay gated.
+TRUSTED_NETS = [ipaddress.ip_network(n.strip()) for n in
+                os.environ.get("TRUSTED_NETS", "192.168.10.0/24,192.168.20.0/24").split(",") if n.strip()]
+
+
+def _trusted_ip(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+        return any(a in n for n in TRUSTED_NETS)
+    except ValueError:
+        return False
+
+
+# Per-tile links as (remote/funnel URL, local LAN URL). index.html carries these
+# tokens; they are swapped per request so the demo-room TV (on the LAN) gets the
+# direct LAN URL and off-site/funnel clients get the public URL. INOUT_KEY is read
+# from the environment so it stays out of git.
+INOUT_KEY = os.environ.get("INOUT_KEY", "")
+_FUNNEL = "https://ubuntuserver.taild0a543.ts.net"
+_LANCT = "http://192.168.10.210"
+LINKS = {
+    "__COBOT__":      (f"{_FUNNEL}:10000/", f"{_LANCT}:8765/"),
+    "__WAREHOUSE__":  (f"{_FUNNEL}/",       f"{_LANCT}:5000/"),
+    "__INOUT__":      (f"{_FUNNEL}/inout",  f"{_LANCT}:8081/?key={INOUT_KEY}"),
+    "__BATTLECARD__": (f"{_FUNNEL}:8443/",  f"{_LANCT}:8090/"),
+    "__SWITCHMAP__":  (f"{_LANCT}:8795/",   f"{_LANCT}:8795/"),            # LAN-only service
+    "__RELAY__":      (f"{_LANCT}:8091/switchmap/tv", f"{_LANCT}:8091/switchmap/tv"),  # LAN-only
+}
 
 
 def load_devices():
@@ -178,6 +211,8 @@ class Handler(BaseHTTPRequestHandler):
     def _authed(self):
         if not DASH_PASS:
             return True
+        if _trusted_ip(self.client_address[0]):
+            return True
         hdr = self.headers.get("Authorization", "")
         if not hdr.startswith("Basic "):
             return False
@@ -206,7 +241,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in PAGES:
             with open(os.path.join(BASE, PAGES[path]), "rb") as fh:
-                self._send(200, fh.read())
+                body = fh.read()
+            if PAGES[path] == "index.html":
+                lan = _trusted_ip(self.client_address[0])
+                html = body.decode("utf-8")
+                for tok, (remote, local) in LINKS.items():
+                    html = html.replace(tok, local if lan else remote)
+                body = html.encode("utf-8")
+            self._send(200, body)
             return
         safe = os.path.normpath(path).lstrip("/")
         cand = os.path.join(BASE, safe)

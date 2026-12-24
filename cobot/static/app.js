@@ -28,10 +28,31 @@ const HttpTransport = {
     return r.json();
   },
   subscribe(cb) {
+    // Live state comes over Server-Sent Events. Some reverse proxies (e.g. a
+    // Tailscale Funnel in front of the remote portal) buffer a streaming
+    // response, so the EventSource opens but never delivers a message. When
+    // that happens - or the stream errors repeatedly - fall back to polling
+    // /api/state, which works through any proxy.
+    let es = null, poll = null, watchdog = null, sseFails = 0;
+    const stopPoll = () => { if (poll) { clearInterval(poll); poll = null; } };
+    const startPoll = () => {
+      if (poll) return;
+      if (es) { try { es.close(); } catch (_) {} es = null; }
+      const tick = () => fetch("api/state").then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(cb).catch(() => cb({connected: false, bridge_down: true}));
+      tick();
+      poll = setInterval(tick, 300);
+    };
     const open = () => {
-      const es = new EventSource("api/stream");
-      es.onmessage = ev => cb(JSON.parse(ev.data));
-      es.onerror = () => { cb({connected: false, bridge_down: true}); es.close(); setTimeout(open, 2000); };
+      es = new EventSource("api/stream");
+      watchdog = setTimeout(startPoll, 4000);   // nothing arrived: a proxy is buffering the stream
+      es.onmessage = ev => { clearTimeout(watchdog); sseFails = 0; stopPoll(); cb(JSON.parse(ev.data)); };
+      es.onerror = () => {
+        clearTimeout(watchdog);
+        try { es.close(); } catch (_) {}
+        cb({connected: false, bridge_down: true});
+        if (++sseFails >= 3) startPoll(); else setTimeout(open, 2000);
+      };
     };
     open();
   },
@@ -51,7 +72,7 @@ const cmd = (name, extra = {}) => api("/api/cmd", Object.assign({cmdName: name},
 // ------------------------------------------------------------ features + one mover at a time
 // Features can be switched off in Setup (hidden, and they can't move the arm). Drawing, waypoint play, a script
 // and live drag each own the arm while they run: jog, Go buttons and the other features wait until it ends.
-const FEAT = {draw: true, scan: true, live: true, gripper: true, script: true, programs: true};
+const FEAT = {draw: true, scan: false, live: true, gripper: true, script: true, programs: true};
 try { Object.assign(FEAT, JSON.parse(localStorage.getItem("features") || "{}")); } catch (_) {}
 const RUN = {owner: null};
 const OWNER = {draw: "A drawing", scan: "A scan pass", play: "Waypoint play", script: "A script", live: "Live drag"};
@@ -73,13 +94,19 @@ function note(text) {
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500); }
 
 // ------------------------------------------------------------ PIN (bridge only)
-function showPin() { $("pin").classList.add("show"); setTimeout(() => $("pinIn").focus(), 50); }
+let needUser = false;
+function showPin() {
+  $("pin").classList.add("show");
+  if (needUser) { $("userIn").style.display = "block"; $("pinIn").placeholder = "password"; $("pinIn").inputMode = "text"; $("pinHint").textContent = "Sign in"; }
+  setTimeout(() => (needUser ? $("userIn") : $("pinIn")).focus(), 50);
+}
 $("pinGo").onclick = async () => {
-  const r = await fetch("api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pin: $("pinIn").value})}).then(r => r.json()).catch(() => ({}));
+  const body = needUser ? {user: $("userIn").value, password: $("pinIn").value} : {pin: $("pinIn").value};
+  const r = await fetch("api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).then(r => r.json()).catch(() => ({}));
   if (r.ok) { $("pin").classList.remove("show"); location.reload(); }
-  else $("pinErr").textContent = r.error || "Wrong PIN";
+  else $("pinErr").textContent = r.error || (needUser ? "Wrong username or password" : "Wrong PIN");
 };
-$("pinIn").addEventListener("keydown", e => { if (e.key === "Enter") $("pinGo").onclick(); });
+for (const _id of ["pinIn", "userIn"]) $(_id).addEventListener("keydown", e => { if (e.key === "Enter") $("pinGo").onclick(); });
 
 // ------------------------------------------------------------ tabs (phones)
 $("tabs").addEventListener("click", e => {
@@ -1295,6 +1322,8 @@ for (const [k, id] of Object.entries(FEAT_IDS)) $(id).onchange = e => {
 (async () => {
   if (!DEMO) {
     const a = await fetch("api/auth").then(r => r.json()).catch(() => ({}));
+    needUser = !!a.need_user;
+    if (a.remote) document.body.classList.add("remote");  // logged-in customer: private sim, no arm
     if (a.need_pin && !a.ok) { showPin(); return; }
   }
   const m = await api("/api/models"); profiles = m.profiles; limits = m.limits; HOME = m.home;
