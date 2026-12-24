@@ -81,7 +81,7 @@ def joints(op):
 
 # locked out until signed in
 anon = client()
-check("locked: anonymous /api/state is 401", call(anon, "GET", "/api/state").get("error") == "PIN required")
+check("locked: anonymous /api/state is 401", call(anon, "GET", "/api/state").get("error") == "Please sign in")
 check("auth: need_user advertised", call(anon, "GET", "/api/auth").get("need_user") is True)
 
 # admin claims the seeded invite and sets a password
@@ -138,7 +138,7 @@ check("admin/data reports active sessions", {"cust1@demo.com", "cust2@demo.com"}
 check("sign-in log is admin-only", call(cust1, "GET", "/api/access-log").get("error") == "admin only")
 check("admin can read the sign-in log", isinstance(call(admin, "GET", "/api/access-log"), list))
 check("admin revokes a customer", call(admin, "POST", "/api/admin/remove", {"email": "cust2@demo.com"}).get("ok") is True)
-check("revoked customer's session is dead", call(cust2, "GET", "/api/state").get("error") == "PIN required")
+check("revoked customer's session is dead", call(cust2, "GET", "/api/state").get("error") == "Please sign in")
 check("accounts were persisted out-of-process via save_accounts", saved["v"] is not None)
 
 sim_pool.stop_all()

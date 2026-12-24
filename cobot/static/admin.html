@@ -95,6 +95,8 @@ const esc = t => (t == null ? "" : String(t)).replace(/[&<>"]/g, c => ({"&":"&am
 async function api(path, body) {
   const opt = body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {};
   const r = await fetch(path, opt);
+  // session expired (e.g. after a server restart): send the admin back to sign in
+  if (r.status === 401) { show("login"); $("lErr").textContent = "Your session ended - please sign in again."; }
   return {status: r.status, data: await r.json().catch(() => ({}))};
 }
 

@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                                                          "Ask your administrator for a new one."})
             return self._json({"ok": True, "email": a["user"], "name": a.get("name", "")})
         if not self._authed():
-            return self._json({"error": "PIN required"}, 401)
+            return self._json({"error": "Please sign in" if self.accounts else "PIN required"}, 401)
         try:
             d = self._driver()
         except CapacityError as e:
@@ -357,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/invite/set":      # open: claim an invite and set a password
             return self._invite_set(body)
         if not self._authed():
-            return self._json({"error": "PIN required"}, 401)
+            return self._json({"error": "Please sign in" if self.accounts else "PIN required"}, 401)
         acct_session = self._current()  # a logged-in account (customer or admin): sim-only, no arm
         if p.startswith("/api/admin/"):
             if not self._is_admin():
