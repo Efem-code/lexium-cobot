@@ -28,10 +28,31 @@ const HttpTransport = {
     return r.json();
   },
   subscribe(cb) {
+    // Live state comes over Server-Sent Events. Some reverse proxies (e.g. a
+    // Tailscale Funnel in front of the remote portal) buffer a streaming
+    // response, so the EventSource opens but never delivers a message. When
+    // that happens - or the stream errors repeatedly - fall back to polling
+    // /api/state, which works through any proxy.
+    let es = null, poll = null, watchdog = null, sseFails = 0;
+    const stopPoll = () => { if (poll) { clearInterval(poll); poll = null; } };
+    const startPoll = () => {
+      if (poll) return;
+      if (es) { try { es.close(); } catch (_) {} es = null; }
+      const tick = () => fetch("api/state").then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(cb).catch(() => cb({connected: false, bridge_down: true}));
+      tick();
+      poll = setInterval(tick, 300);
+    };
     const open = () => {
-      const es = new EventSource("api/stream");
-      es.onmessage = ev => cb(JSON.parse(ev.data));
-      es.onerror = () => { cb({connected: false, bridge_down: true}); es.close(); setTimeout(open, 2000); };
+      es = new EventSource("api/stream");
+      watchdog = setTimeout(startPoll, 4000);   // nothing arrived: a proxy is buffering the stream
+      es.onmessage = ev => { clearTimeout(watchdog); sseFails = 0; stopPoll(); cb(JSON.parse(ev.data)); };
+      es.onerror = () => {
+        clearTimeout(watchdog);
+        try { es.close(); } catch (_) {}
+        cb({connected: false, bridge_down: true});
+        if (++sseFails >= 3) startPoll(); else setTimeout(open, 2000);
+      };
     };
     open();
   },
